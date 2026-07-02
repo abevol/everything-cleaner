@@ -174,11 +174,18 @@ impl eframe::App for CleanerApp {
             if !self.has_scanned {
                 ui.vertical_centered(|ui| {
                     ui.add_space(120.0);
-                    ui.heading("Everything Cleaner");
                     if self.is_scanning {
-                        ui.label(&self.scan_status);
-                        ui.spinner();
+                        ui.heading("正在扫描...");
+                        ui.add_space(8.0);
+                        if let Some((progress, dir)) = self.scan_status.split_once(' ') {
+                            ui.label(egui::RichText::new(progress).size(14.0));
+                            ui.add_space(4.0);
+                            ui.label(egui::RichText::new(dir).size(14.0).color(egui::Color32::LIGHT_GRAY));
+                        } else {
+                            ui.label(&self.scan_status);
+                        }
                     } else {
+                        ui.heading("Everything Cleaner");
                         ui.label("选择扫描器 → 点击「开始扫描」");
                     }
                 });
