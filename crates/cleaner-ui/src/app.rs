@@ -1,19 +1,19 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
-use eframe::egui::{self, CollapsingHeader, Id};
-use cleaner_core::{Cleaner, DeleteMethod, GarbageItem, ScanResult, delete_items};
+use eframe::egui;
+use cleaner_core::{Cleaner, DeleteMethod, GarbageItem, delete_items};
 
 pub struct CleanerApp {
     scanners: Vec<Arc<dyn Cleaner>>,
     selected_scanner: usize,
-    results: Vec<ScanResult>,
+    items: Vec<GarbageItem>,
     has_scanned: bool,
     is_scanning: bool,
-    scan_rx: Option<mpsc::Receiver<Vec<ScanResult>>>,
+    scan_rx: Option<mpsc::Receiver<Vec<GarbageItem>>>,
     scan_status_rx: Option<mpsc::Receiver<String>>,
     scan_status: String,
-    selected: HashSet<(usize, Option<usize>)>,
+    selected: HashSet<usize>,
     delete_method: DeleteMethod,
     show_delete_confirm: bool,
     delete_messages: Vec<String>,
@@ -24,7 +24,7 @@ impl Default for CleanerApp {
         Self {
             scanners: vec![Arc::new(scanner::VsScanner)],
             selected_scanner: 0,
-            results: Vec::new(),
+            items: Vec::new(),
             has_scanned: false,
             is_scanning: false,
             scan_rx: None,
@@ -40,7 +40,7 @@ impl Default for CleanerApp {
 
 impl CleanerApp {
     fn scan_current(&mut self) {
-        self.results.clear();
+        self.items.clear();
         self.selected.clear();
         self.selected_scanner = self.selected_scanner.min(self.scanners.len().saturating_sub(1));
         let scanner = self.scanners[self.selected_scanner].clone();
@@ -52,52 +52,30 @@ impl CleanerApp {
         self.is_scanning = true;
         std::thread::spawn(move || {
             let results = scanner.scan_with_progress(tx_status);
-            tx.send(results).ok();
+            // Flatten ScanResult into flat GarbageItem list
+            let flat: Vec<GarbageItem> = results.into_iter()
+                .flat_map(|r| r.items)
+                .collect();
+            tx.send(flat).ok();
         });
     }
 
-    fn toggle_project(&mut self, proj_idx: usize, checked: bool) {
-        if checked {
-            self.selected.insert((proj_idx, None));
-            for i in 0..self.results[proj_idx].items.len() {
-                self.selected.insert((proj_idx, Some(i)));
-            }
-        } else {
-            self.selected.remove(&(proj_idx, None));
-            for i in 0..self.results[proj_idx].items.len() {
-                self.selected.remove(&(proj_idx, Some(i)));
-            }
-        }
-    }
-
-    fn toggle_item(&mut self, proj_idx: usize, item_idx: usize, checked: bool) {
-        if checked {
-            self.selected.insert((proj_idx, Some(item_idx)));
-        } else {
-            self.selected.remove(&(proj_idx, Some(item_idx)));
-        }
-    }
-
     fn toggle_select_all(&mut self) {
-        if self.selected.is_empty() {
-            for (pi, r) in self.results.iter().enumerate() {
-                self.selected.insert((pi, None));
-                for ii in 0..r.items.len() {
-                    self.selected.insert((pi, Some(ii)));
-                }
-            }
-        } else {
+        if self.selected.len() == self.items.len() {
             self.selected.clear();
+        } else {
+            self.selected = (0..self.items.len()).collect();
         }
     }
 }
 
 impl eframe::App for CleanerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Check for scan results from background thread
+        // Check for scan results
         let scan_done = self.scan_rx.as_ref().and_then(|rx| rx.try_recv().ok());
-        if let Some(results) = scan_done {
-            self.results = results;
+        if let Some(items) = scan_done {
+            self.items = items;
+            self.selected = (0..self.items.len()).collect();
             self.has_scanned = true;
             self.is_scanning = false;
             self.scan_rx = None;
@@ -112,6 +90,7 @@ impl eframe::App for CleanerApp {
             ctx.request_repaint();
         }
 
+        // Toolbar
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 egui::ComboBox::from_label("扫描器")
@@ -122,8 +101,7 @@ impl eframe::App for CleanerApp {
                         }
                     });
                 ui.separator();
-                let btn = egui::Button::new("开始扫描");
-                if ui.add_enabled(!self.is_scanning, btn).clicked() {
+                if ui.add_enabled(!self.is_scanning, egui::Button::new("开始扫描")).clicked() {
                     self.scan_current();
                 }
                 if self.is_scanning { ui.spinner(); }
@@ -148,28 +126,22 @@ impl eframe::App for CleanerApp {
             });
         });
 
+        // Status bar
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            let total: u64 = self.results.iter().flat_map(|r| r.items.iter()).map(|i| i.size).sum();
-            let sel: u64 = self.selected.iter()
-                .filter_map(|(pi, io)| {
-                    self.results.get(*pi).and_then(|r| match io {
-                        None => Some(r.items.iter().map(|i| i.size).sum()),
-                        Some(ii) => r.items.get(*ii).map(|i| i.size),
-                    })
-                })
-                .sum();
-            let cnt: usize = self.results.iter().map(|r| r.items.len()).sum();
+            let total: u64 = self.items.iter().map(|i| i.size).sum();
+            let sel: u64 = self.selected.iter().filter_map(|&i| self.items.get(i)).map(|i| i.size).sum();
             ui.horizontal(|ui| {
                 ui.label(format!("总大小: {}", fmt(total)));
                 ui.separator();
                 ui.label(format!("已选择: {}", fmt(sel)));
                 ui.separator();
-                ui.label(format!("项目: {} / 垃圾项: {}", self.results.len(), cnt));
+                ui.label(format!("垃圾项: {}", self.items.len()));
                 if self.is_scanning { ui.label("扫描中..."); }
                 else if !self.has_scanned { ui.label("就绪"); }
             });
         });
 
+        // Main content
         egui::CentralPanel::default().show(ctx, |ui| {
             if !self.has_scanned {
                 ui.vertical_centered(|ui| {
@@ -191,74 +163,49 @@ impl eframe::App for CleanerApp {
                 });
                 return;
             }
-            if self.results.is_empty() {
+            if self.items.is_empty() {
                 ui.heading("未发现垃圾文件");
                 return;
             }
 
+            // Table header
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut false, "");
-                    ui.strong("大小");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.strong("大小");
+                        ui.separator();
                         ui.strong("路径");
                     });
                 });
             });
 
-            let mut project_toggles: Vec<(usize, bool)> = Vec::new();
-            let mut item_toggles: Vec<(usize, usize, bool)> = Vec::new();
-
             egui::ScrollArea::vertical().show(ui, |ui| {
-                for pi in 0..self.results.len() {
-                    let all_children = (0..self.results[pi].items.len())
-                        .all(|i| self.selected.contains(&(pi, Some(i))));
-                    let total_size: u64 = self.results[pi].items.iter().map(|i| i.size).sum();
-                    let mut c = all_children;
+                let mut toggles: Vec<(usize, bool)> = Vec::new();
+                for (idx, item) in self.items.iter().enumerate() {
+                    let mut checked = self.selected.contains(&idx);
                     ui.horizontal(|ui| {
-                        if ui.checkbox(&mut c, "").clicked() {
-                            project_toggles.push((pi, c));
+                        if ui.checkbox(&mut checked, "").clicked() {
+                            toggles.push((idx, checked));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(egui::RichText::new(fmt(total_size)).size(14.0));
+                            ui.monospace(fmt(item.size));
+                            ui.separator();
+                            ui.label(item.path.to_string_lossy().to_string());
                         });
-                        CollapsingHeader::new(self.results[pi].project_root.to_string_lossy())
-                            .id_salt(Id::new(pi))
-                            .show(ui, |ui| {
-                                for ii in 0..self.results[pi].items.len() {
-                                    let mut ic = self.selected.contains(&(pi, Some(ii)));
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(24.0);
-                                        if ui.checkbox(&mut ic, "").clicked() {
-                                            item_toggles.push((pi, ii, ic));
-                                        }
-                                        ui.label(&self.results[pi].items[ii].name);
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(fmt(self.results[pi].items[ii].size));
-                                            ui.separator();
-                                            ui.label(self.results[pi].items[ii].path.to_string_lossy().to_string());
-                                        });
-                                    });
-                                }
-                            });
                     });
                 }
+                for (idx, checked) in toggles {
+                    if checked { self.selected.insert(idx); }
+                    else { self.selected.remove(&idx); }
+                }
             });
-
-            for (pi, checked) in project_toggles {
-                self.toggle_project(pi, checked);
-            }
-            for (pi, ii, checked) in item_toggles {
-                self.toggle_item(pi, ii, checked);
-            }
         });
 
+        // Delete confirmation
         if self.show_delete_confirm {
             let sel_items: Vec<GarbageItem> = self.selected.iter()
-                .filter_map(|(pi, io)| {
-                    let r = self.results.get(*pi)?;
-                    io.and_then(|ii| r.items.get(ii).cloned())
-                })
+                .filter_map(|&i| self.items.get(i).cloned())
                 .collect();
             let del_size: u64 = sel_items.iter().map(|i| i.size).sum();
             egui::Window::new("确认删除")
@@ -282,11 +229,8 @@ impl eframe::App for CleanerApp {
                             let deleted: HashSet<PathBuf> = results.iter()
                                 .filter_map(|(p, r)| r.as_ref().ok().map(|_| p.clone()))
                                 .collect();
-                            for r in &mut self.results {
-                                r.items.retain(|i| !deleted.contains(&i.path));
-                            }
-                            self.results.retain(|r| !r.items.is_empty());
-                            self.selected.clear();
+                            self.items.retain(|i| !deleted.contains(&i.path));
+                            self.selected.retain(|&i| i < self.items.len());
                         }
                         if ui.button("取消").clicked() {
                             self.show_delete_confirm = false;
@@ -295,6 +239,7 @@ impl eframe::App for CleanerApp {
                 });
         }
 
+        // Delete result window
         if !self.delete_messages.is_empty() {
             egui::Window::new("删除结果")
                 .collapsible(false)
