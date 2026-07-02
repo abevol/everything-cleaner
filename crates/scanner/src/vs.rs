@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::mpsc;
 use cleaner_core::{Cleaner, EverythingSearch, GarbageItem, ScanResult};
 
 pub struct VsScanner;
@@ -86,9 +87,24 @@ impl Cleaner for VsScanner {
     fn name(&self) -> &'static str { "Visual Studio 缓存" }
     fn description(&self) -> &'static str { "清理 .vs 目录和 obj 中间文件（C++/C# 项目）" }
     fn scan(&self) -> Vec<ScanResult> {
+        self._scan(None)
+    }
+    fn scan_with_progress(&self, tx: mpsc::Sender<String>) -> Vec<ScanResult> {
+        self._scan(Some(tx))
+    }
+}
+
+impl VsScanner {
+    fn _scan(&self, progress: Option<mpsc::Sender<String>>) -> Vec<ScanResult> {
+        if let Some(ref tx) = progress { let _ = tx.send("搜索解决方案文件...".into()); }
         let dirs = Self::find_solution_dirs();
         let mut results = Vec::new();
-        for dir in &dirs {
+        let total = dirs.len();
+        for (i, dir) in dirs.iter().enumerate() {
+            if let Some(ref tx) = progress {
+                let name = dir.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+                let _ = tx.send(format!("[{}/{}] {}", i + 1, total, name));
+            }
             let items = Self::find_garbage(dir);
             if items.is_empty() { continue; }
             let project_name = dir

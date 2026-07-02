@@ -11,6 +11,8 @@ pub struct CleanerApp {
     has_scanned: bool,
     is_scanning: bool,
     scan_rx: Option<mpsc::Receiver<Vec<ScanResult>>>,
+    scan_status_rx: Option<mpsc::Receiver<String>>,
+    scan_status: String,
     selected: HashSet<(usize, Option<usize>)>,
     delete_method: DeleteMethod,
     show_delete_confirm: bool,
@@ -26,6 +28,8 @@ impl Default for CleanerApp {
             has_scanned: false,
             is_scanning: false,
             scan_rx: None,
+            scan_status_rx: None,
+            scan_status: String::new(),
             selected: HashSet::new(),
             delete_method: DeleteMethod::RecycleBin,
             show_delete_confirm: false,
@@ -41,10 +45,13 @@ impl CleanerApp {
         self.selected_scanner = self.selected_scanner.min(self.scanners.len().saturating_sub(1));
         let scanner = self.scanners[self.selected_scanner].clone();
         let (tx, rx) = mpsc::channel();
+        let (tx_status, rx_status) = mpsc::channel();
         self.scan_rx = Some(rx);
+        self.scan_status_rx = Some(rx_status);
+        self.scan_status = "启动扫描...".into();
         self.is_scanning = true;
         std::thread::spawn(move || {
-            let results = scanner.scan();
+            let results = scanner.scan_with_progress(tx_status);
             tx.send(results).ok();
         });
     }
@@ -88,15 +95,21 @@ impl CleanerApp {
 impl eframe::App for CleanerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Check for scan results from background thread
-        if let Some(rx) = &self.scan_rx {
-            if let Ok(results) = rx.try_recv() {
-                self.results = results;
-                self.has_scanned = true;
-                self.is_scanning = false;
-                self.scan_rx = None;
-            } else {
-                ctx.request_repaint();
+        let scan_done = self.scan_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(results) = scan_done {
+            self.results = results;
+            self.has_scanned = true;
+            self.is_scanning = false;
+            self.scan_rx = None;
+            self.scan_status_rx = None;
+        }
+        if self.is_scanning {
+            if let Some(rx_status) = &self.scan_status_rx {
+                while let Ok(status) = rx_status.try_recv() {
+                    self.scan_status = status;
+                }
             }
+            ctx.request_repaint();
         }
 
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
@@ -162,7 +175,12 @@ impl eframe::App for CleanerApp {
                 ui.vertical_centered(|ui| {
                     ui.add_space(120.0);
                     ui.heading("Everything Cleaner");
-                    ui.label("选择扫描器 → 点击「开始扫描」");
+                    if self.is_scanning {
+                        ui.label(&self.scan_status);
+                        ui.spinner();
+                    } else {
+                        ui.label("选择扫描器 → 点击「开始扫描」");
+                    }
                 });
                 return;
             }
