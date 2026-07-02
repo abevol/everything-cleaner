@@ -5,11 +5,28 @@ use cleaner_core::{Cleaner, EverythingSearch, GarbageItem, ScanResult};
 pub struct VsScanner;
 
 impl VsScanner {
-    const QUERY: &'static str = "*.sln | *.slnx";
     const MAX_RESULTS: u32 = 10_000;
 
+    fn search_query() -> String {
+        if cfg!(debug_assertions) {
+            if let Some(docs) = Self::documents_dir() {
+                format!("*.sln | *.slnx path:\"{}\"", docs.display())
+            } else {
+                "*.sln | *.slnx".to_string()
+            }
+        } else {
+            "*.sln | *.slnx".to_string()
+        }
+    }
+
+    fn documents_dir() -> Option<std::path::PathBuf> {
+        let home = std::env::var("USERPROFILE").ok()?;
+        let docs = std::path::PathBuf::from(home).join("Documents");
+        if docs.exists() { Some(docs) } else { None }
+    }
+
     fn find_solution_dirs() -> Vec<std::path::PathBuf> {
-        let results = match EverythingSearch::search(Self::QUERY, Self::MAX_RESULTS) {
+        let results = match EverythingSearch::search(&Self::search_query(), Self::MAX_RESULTS) {
             Ok(r) => r,
             Err(_) => return Vec::new(),
         };
