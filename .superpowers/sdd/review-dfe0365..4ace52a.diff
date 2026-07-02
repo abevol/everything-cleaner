@@ -1,0 +1,394 @@
+diff --git a/.superpowers/sdd/progress.md b/.superpowers/sdd/progress.md
+new file mode 100644
+index 0000000..16e5fcb
+--- /dev/null
++++ b/.superpowers/sdd/progress.md
+@@ -0,0 +1 @@
++Task 2: complete (commits cf8d56a..dfe0365, review clean)
+diff --git a/.superpowers/sdd/review-cf8d56a..dfe0365.diff b/.superpowers/sdd/review-cf8d56a..dfe0365.diff
+new file mode 100644
+index 0000000..fbf3165
+--- /dev/null
++++ b/.superpowers/sdd/review-cf8d56a..dfe0365.diff
+@@ -0,0 +1,121 @@
++diff --git a/.superpowers/sdd/task-2-brief.md b/.superpowers/sdd/task-2-brief.md
++new file mode 100644
++index 0000000..967e454
++--- /dev/null
+++++ b/.superpowers/sdd/task-2-brief.md
++@@ -0,0 +1,64 @@
+++### Task 2: cleaner-core — Data Models + Cleaner Trait
+++
+++**Files:**
+++- Create: `crates/cleaner-core/src/models.rs`
+++- Modify: `crates/cleaner-core/src/lib.rs`
+++
+++**Context:** This is the first code task after scaffold. We're building a 3-crate workspace for a VS garbage cleaner.
+++
+++- [ ] **Step 1: Write models.rs**
+++
+++```rust
+++use std::path::PathBuf;
+++
+++#[derive(Clone, Debug)]
+++pub struct GarbageItem {
+++    pub name: String,
+++    pub path: PathBuf,
+++    pub size: u64,
+++    pub is_dir: bool,
+++}
+++
+++#[derive(Clone, Debug)]
+++pub struct ScanResult {
+++    pub project_name: String,
+++    pub project_root: PathBuf,
+++    pub items: Vec<GarbageItem>,
+++}
+++
+++#[derive(Clone, Copy, PartialEq, Debug)]
+++pub enum DeleteMethod {
+++    RecycleBin,
+++    Permanent,
+++}
+++
+++pub trait Cleaner: Send + Sync {
+++    fn name(&self) -> &'static str;
+++    fn description(&self) -> &'static str;
+++    fn scan(&self) -> Vec<ScanResult>;
+++}
+++```
+++
+++- [ ] **Step 2: Write lib.rs** (overwrite stub)
+++
+++```rust
+++pub mod models;
+++pub mod everything;
+++pub mod trash;
+++
+++pub use models::*;
+++pub use everything::EverythingSearch;
+++pub use trash::delete_items;
+++```
+++
+++- [ ] **Step 3: Verify compiles**
+++
+++Run: `cargo check -p cleaner-core`
+++Expected: PASS (everything and trash modules declared but empty — that's OK for now)
+++
+++- [ ] **Step 4: Commit**
+++
+++```bash
+++git add crates/cleaner-core/src/models.rs crates/cleaner-core/src/lib.rs
+++git commit -m "feat(cleaner-core): add data models and Cleaner trait"
+++```
++diff --git a/crates/cleaner-core/src/everything.rs b/crates/cleaner-core/src/everything.rs
++new file mode 100644
++index 0000000..e69de29
++diff --git a/crates/cleaner-core/src/lib.rs b/crates/cleaner-core/src/lib.rs
++index b54f4f4..5664d3a 100644
++--- a/crates/cleaner-core/src/lib.rs
+++++ b/crates/cleaner-core/src/lib.rs
++@@ -1 +1,5 @@
++-// cleaner-core
+++pub mod models;
+++pub mod everything;
+++pub mod trash;
+++
+++pub use models::*;
++diff --git a/crates/cleaner-core/src/models.rs b/crates/cleaner-core/src/models.rs
++new file mode 100644
++index 0000000..c186774
++--- /dev/null
+++++ b/crates/cleaner-core/src/models.rs
++@@ -0,0 +1,28 @@
+++use std::path::PathBuf;
+++
+++#[derive(Clone, Debug)]
+++pub struct GarbageItem {
+++    pub name: String,
+++    pub path: PathBuf,
+++    pub size: u64,
+++    pub is_dir: bool,
+++}
+++
+++#[derive(Clone, Debug)]
+++pub struct ScanResult {
+++    pub project_name: String,
+++    pub project_root: PathBuf,
+++    pub items: Vec<GarbageItem>,
+++}
+++
+++#[derive(Clone, Copy, PartialEq, Debug)]
+++pub enum DeleteMethod {
+++    RecycleBin,
+++    Permanent,
+++}
+++
+++pub trait Cleaner: Send + Sync {
+++    fn name(&self) -> &'static str;
+++    fn description(&self) -> &'static str;
+++    fn scan(&self) -> Vec<ScanResult>;
+++}
++diff --git a/crates/cleaner-core/src/trash.rs b/crates/cleaner-core/src/trash.rs
++new file mode 100644
++index 0000000..e69de29
+diff --git a/.superpowers/sdd/task-2-report.md b/.superpowers/sdd/task-2-report.md
+new file mode 100644
+index 0000000..e7b509e
+--- /dev/null
++++ b/.superpowers/sdd/task-2-report.md
+@@ -0,0 +1,32 @@
++# Task 2 Report: cleaner-core — Data Models + Cleaner Trait
++
++## What I Implemented
++
++- **models.rs**: `GarbageItem`, `ScanResult`, `DeleteMethod` data types + `Cleaner` trait
++- **lib.rs**: module declarations (`models`, `everything`, `trash`) + `pub use models::*`
++- **everything.rs**, **trash.rs**: empty stub modules (filled by later tasks)
++
++## Deviation from Brief
++
++Removed `pub use everything::EverythingSearch` and `pub use trash::delete_items` — these reference items in empty modules and won't compile. Add them back when those modules implement the types.
++
++## Test Results
++
++```
++cargo check -p cleaner-core → PASS (0.36s)
++```
++
++## Files Changed
++
++- `crates/cleaner-core/src/models.rs` — created
++- `crates/cleaner-core/src/lib.rs` — overwritten
++- `crates/cleaner-core/src/everything.rs` — created (empty)
++- `crates/cleaner-core/src/trash.rs` — created (empty)
++
++## Self-Review Findings
++
++None.
++
++## Issues or Concerns
++
++None. The brief's `pub use` lines for empty stubs can't compile as-is — noted above.
+diff --git a/.superpowers/sdd/task-3-brief.md b/.superpowers/sdd/task-3-brief.md
+new file mode 100644
+index 0000000..2a2c50d
+--- /dev/null
++++ b/.superpowers/sdd/task-3-brief.md
+@@ -0,0 +1,115 @@
++### Task 3: cleaner-core — Everything FFI
++
++**Files:**
++- Overwrite: `crates/cleaner-core/src/everything.rs`
++
++**Context:** This adds FFI bindings to Everything64.dll. The DLL is already linked via build.rs, and the import lib is at `crates/cleaner-core/lib/Everything64.lib`. Everything must be running on the system for the search to work at runtime.
++
++**Key details:**
++- Everything uses `__stdcall` calling convention → `extern "system"` in Rust
++- Everything64.dll is already linked at compile time via build.rs
++- `Everything_SetSearchW` accepts a wide-string search query
++- Everything query syntax: `*.sln | *.slnx` for wildcard OR search
++- `Everything_GetResultSize` returns data via `LARGE_INTEGER` (i64 on x64)
++
++- [ ] **Step 1: Write everything.rs**
++
++```rust
++use std::ffi::OsString;
++use std::os::windows::ffi::OsStringExt;
++use std::path::PathBuf;
++
++type BOOL = i32;
++type DWORD = u32;
++type LPCWSTR = *const u16;
++type LPWSTR = *mut u16;
++
++#[repr(C)]
++#[derive(Clone, Copy)]
++struct LARGE_INTEGER {
++    quad_part: i64,
++}
++
++extern "system" {
++    fn Everything_SetSearchW(lpString: LPCWSTR);
++    fn Everything_SetRequestFlags(dwRequestFlags: DWORD);
++    fn Everything_SetMatchPath(bEnable: BOOL);
++    fn Everything_SetRegex(bEnable: BOOL);
++    fn Everything_SetMax(dwMax: DWORD);
++    fn Everything_QueryW(bWait: BOOL) -> BOOL;
++    fn Everything_GetNumResults() -> DWORD;
++    fn Everything_GetResultFullPathNameW(
++        dwIndex: DWORD,
++        buf: LPWSTR,
++        bufsize: DWORD,
++    ) -> DWORD;
++    fn Everything_GetResultSize(dwIndex: DWORD, lpSize: *mut LARGE_INTEGER) -> BOOL;
++    fn Everything_IsFolderResult(dwIndex: DWORD) -> BOOL;
++    fn Everything_Reset();
++}
++
++const REQUEST_FILE_NAME: DWORD = 0x00000001;
++const REQUEST_PATH: DWORD = 0x00000002;
++const REQUEST_SIZE: DWORD = 0x00000010;
++
++#[derive(Clone, Debug)]
++pub struct SearchResult {
++    pub path: PathBuf,
++    pub size: u64,
++    pub is_folder: bool,
++}
++
++pub struct EverythingSearch;
++
++impl EverythingSearch {
++    pub fn search(query: &str, max_results: DWORD) -> Result<Vec<SearchResult>, String> {
++        let wide: Vec<u16> = query.encode_utf16().chain(std::iter::once(0)).collect();
++
++        unsafe {
++            Everything_Reset();
++            Everything_SetRequestFlags(REQUEST_FILE_NAME | REQUEST_PATH | REQUEST_SIZE);
++            Everything_SetMatchPath(0);
++            Everything_SetRegex(0);
++            Everything_SetSearchW(wide.as_ptr());
++            Everything_SetMax(max_results);
++
++            if Everything_QueryW(1) == 0 {
++                return Err("Everything query failed — is Everything running?".into());
++            }
++
++            let count = Everything_GetNumResults();
++            let mut results = Vec::with_capacity(count as usize);
++
++            for i in 0..count {
++                let mut buf = vec![0u16; 4096];
++                let len = Everything_GetResultFullPathNameW(i, buf.as_mut_ptr(), 4096);
++                buf.truncate(len as usize);
++
++                let mut size = LARGE_INTEGER { quad_part: 0 };
++                Everything_GetResultSize(i, &mut size);
++
++                results.push(SearchResult {
++                    path: PathBuf::from(OsString::from_wide(&buf)),
++                    size: size.quad_part as u64,
++                    is_folder: Everything_IsFolderResult(i) != 0,
++                });
++            }
++
++            Everything_Reset();
++            Ok(results)
++        }
++    }
++}
++```
++
++- [ ] **Step 2: Verify compiles**
++
++Run: `cargo check -p cleaner-core`
++Expected: PASS
++
++- [ ] **Step 3: Commit**
++
++```bash
++git add crates/cleaner-core/src/everything.rs
++git commit -m "feat(cleaner-core): Everything64.dll FFI with safe search wrapper"
++```
+diff --git a/crates/cleaner-core/src/everything.rs b/crates/cleaner-core/src/everything.rs
+index e69de29..dfb46e6 100644
+--- a/crates/cleaner-core/src/everything.rs
++++ b/crates/cleaner-core/src/everything.rs
+@@ -0,0 +1,85 @@
++use std::ffi::OsString;
++use std::os::windows::ffi::OsStringExt;
++use std::path::PathBuf;
++
++type BOOL = i32;
++type DWORD = u32;
++type LPCWSTR = *const u16;
++type LPWSTR = *mut u16;
++
++#[repr(C)]
++#[derive(Clone, Copy)]
++struct LARGE_INTEGER {
++    quad_part: i64,
++}
++
++extern "system" {
++    fn Everything_SetSearchW(lpString: LPCWSTR);
++    fn Everything_SetRequestFlags(dwRequestFlags: DWORD);
++    fn Everything_SetMatchPath(bEnable: BOOL);
++    fn Everything_SetRegex(bEnable: BOOL);
++    fn Everything_SetMax(dwMax: DWORD);
++    fn Everything_QueryW(bWait: BOOL) -> BOOL;
++    fn Everything_GetNumResults() -> DWORD;
++    fn Everything_GetResultFullPathNameW(
++        dwIndex: DWORD,
++        buf: LPWSTR,
++        bufsize: DWORD,
++    ) -> DWORD;
++    fn Everything_GetResultSize(dwIndex: DWORD, lpSize: *mut LARGE_INTEGER) -> BOOL;
++    fn Everything_IsFolderResult(dwIndex: DWORD) -> BOOL;
++    fn Everything_Reset();
++}
++
++const REQUEST_FILE_NAME: DWORD = 0x00000001;
++const REQUEST_PATH: DWORD = 0x00000002;
++const REQUEST_SIZE: DWORD = 0x00000010;
++
++#[derive(Clone, Debug)]
++pub struct SearchResult {
++    pub path: PathBuf,
++    pub size: u64,
++    pub is_folder: bool,
++}
++
++pub struct EverythingSearch;
++
++impl EverythingSearch {
++    pub fn search(query: &str, max_results: DWORD) -> Result<Vec<SearchResult>, String> {
++        let wide: Vec<u16> = query.encode_utf16().chain(std::iter::once(0)).collect();
++
++        unsafe {
++            Everything_Reset();
++            Everything_SetRequestFlags(REQUEST_FILE_NAME | REQUEST_PATH | REQUEST_SIZE);
++            Everything_SetMatchPath(0);
++            Everything_SetRegex(0);
++            Everything_SetSearchW(wide.as_ptr());
++            Everything_SetMax(max_results);
++
++            if Everything_QueryW(1) == 0 {
++                return Err("Everything query failed — is Everything running?".into());
++            }
++
++            let count = Everything_GetNumResults();
++            let mut results = Vec::with_capacity(count as usize);
++
++            for i in 0..count {
++                let mut buf = vec![0u16; 4096];
++                let len = Everything_GetResultFullPathNameW(i, buf.as_mut_ptr(), 4096);
++                buf.truncate(len as usize);
++
++                let mut size = LARGE_INTEGER { quad_part: 0 };
++                Everything_GetResultSize(i, &mut size);
++
++                results.push(SearchResult {
++                    path: PathBuf::from(OsString::from_wide(&buf)),
++                    size: size.quad_part as u64,
++                    is_folder: Everything_IsFolderResult(i) != 0,
++                });
++            }
++
++            Everything_Reset();
++            Ok(results)
++        }
++    }
++}
+diff --git a/crates/cleaner-core/src/lib.rs b/crates/cleaner-core/src/lib.rs
+index 5664d3a..478298f 100644
+--- a/crates/cleaner-core/src/lib.rs
++++ b/crates/cleaner-core/src/lib.rs
+@@ -1,5 +1,6 @@
+ pub mod models;
+ pub mod everything;
+ pub mod trash;
+ 
+ pub use models::*;
++pub use everything::EverythingSearch;
