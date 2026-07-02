@@ -66,7 +66,7 @@ impl EverythingSearch {
             for i in 0..count {
                 let mut buf = vec![0u16; 4096];
                 let len = Everything_GetResultFullPathNameW(i, buf.as_mut_ptr(), 4096);
-                buf.truncate(len as usize);
+                buf.truncate(len.saturating_sub(1) as usize);
 
                 let mut size = LARGE_INTEGER { quad_part: 0 };
                 Everything_GetResultSize(i, &mut size);
