@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use eframe::egui;
+use egui_extras::{TableBuilder, Column};
 use cleaner_core::{Cleaner, DeleteMethod, GarbageItem, delete_items};
 
 pub struct CleanerApp {
@@ -168,38 +169,38 @@ impl eframe::App for CleanerApp {
                 return;
             }
 
-            // Table header
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.checkbox(&mut false, "");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.strong("大小");
-                        ui.separator();
-                        ui.strong("路径");
-                    });
-                });
-            });
-
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                let mut toggles: Vec<(usize, bool)> = Vec::new();
-                for (idx, item) in self.items.iter().enumerate() {
-                    let mut checked = self.selected.contains(&idx);
-                    ui.horizontal(|ui| {
-                        if ui.checkbox(&mut checked, "").clicked() {
-                            toggles.push((idx, checked));
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.monospace(fmt(item.size));
-                            ui.separator();
-                            ui.label(item.path.to_string_lossy().to_string());
+            TableBuilder::new(ui)
+                .striped(true)
+                .resizable(false)
+                .column(Column::auto().at_most(24.0))
+                .column(Column::auto().at_least(60.0))
+                .column(Column::remainder())
+                .header(20.0, |mut header| {
+                    header.col(|ui| { ui.strong(""); });
+                    header.col(|ui| { ui.strong("大小"); });
+                    header.col(|ui| { ui.strong("路径"); });
+                })
+                .body(|body| {
+                    body.rows(22.0, self.items.len(), |mut row| {
+                        let ri = row.index();
+                        row.col(|ui| {
+                            let mut c = self.selected.contains(&ri);
+                            if ui.checkbox(&mut c, "").clicked() {
+                                if c { self.selected.insert(ri); }
+                                else { self.selected.remove(&ri); }
+                            }
+                        });
+                        row.col(|ui| {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(fmt(self.items[ri].size));
+                            });
+                        });
+                        row.col(|ui| {
+                            ui.label(self.items[ri].path.to_string_lossy().to_string());
                         });
                     });
-                }
-                for (idx, checked) in toggles {
-                    if checked { self.selected.insert(idx); }
-                    else { self.selected.remove(&idx); }
-                }
-            });
+                });
+
         });
 
         // Delete confirmation
