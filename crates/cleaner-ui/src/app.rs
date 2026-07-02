@@ -199,11 +199,9 @@ impl eframe::App for CleanerApp {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut false, "");
-                    ui.label(egui::RichText::new("名称").strong());
+                    ui.strong("大小");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new("大小").strong());
-                        ui.separator();
-                        ui.label(egui::RichText::new("路径").strong());
+                        ui.strong("路径");
                     });
                 });
             });
@@ -221,9 +219,10 @@ impl eframe::App for CleanerApp {
                         if ui.checkbox(&mut c, "").clicked() {
                             project_toggles.push((pi, c));
                         }
-                        ui.label(fmt(total_size));
-                        ui.separator();
-                        CollapsingHeader::new(format!("{} ({})", self.results[pi].project_name, self.results[pi].project_root.display()))
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(egui::RichText::new(fmt(total_size)).size(14.0));
+                        });
+                        CollapsingHeader::new(self.results[pi].project_root.to_string_lossy())
                             .id_salt(Id::new(pi))
                             .show(ui, |ui| {
                                 for ii in 0..self.results[pi].items.len() {
