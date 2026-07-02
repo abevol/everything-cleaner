@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use eframe::egui;
 
 mod app;
@@ -26,7 +27,7 @@ fn setup_fonts(ctx: &egui::Context) {
     ];
     for path in &candidates {
         if let Ok(data) = std::fs::read(path) {
-            fonts.font_data.insert("cjk".into(), egui::FontData::from_owned(data));
+            fonts.font_data.insert("cjk".into(), Arc::new(egui::FontData::from_owned(data)));
             fonts.families.entry(egui::FontFamily::Proportional).or_default().insert(0, "cjk".into());
             fonts.families.entry(egui::FontFamily::Monospace).or_default().insert(0, "cjk".into());
             break;
