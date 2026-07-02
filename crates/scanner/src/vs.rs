@@ -47,15 +47,8 @@ impl VsScanner {
                 if name_str.ends_with(".suo") || name_str.contains(".suo.") {
                     return true;
                 }
-                if entry.path().is_dir() {
-                    if let Ok(sub) = std::fs::read_dir(entry.path()) {
-                        for sub_entry in sub.flatten() {
-                            let sub_name = sub_entry.file_name();
-                            if sub_name.to_string_lossy().ends_with(".suo") {
-                                return true;
-                            }
-                        }
-                    }
+                if entry.path().is_dir() && Self::verify_vs_dir(&entry.path()) {
+                    return true;
                 }
             }
         }
@@ -85,16 +78,7 @@ impl VsScanner {
 
     fn find_garbage(solution_root: &Path) -> Vec<GarbageItem> {
         let mut items = Vec::new();
-        let vs_dir = solution_root.join(".vs");
-        if vs_dir.exists() && vs_dir.is_dir() && Self::verify_vs_dir(&vs_dir) {
-            let size = dir_size(&vs_dir);
-            items.push(GarbageItem {
-                name: ".vs".into(),
-                path: vs_dir,
-                size,
-                is_dir: true,
-            });
-        }
+        find_vs_dirs(solution_root, solution_root, &mut items);
         find_obj_dirs(solution_root, solution_root, &mut items);
         items
     }
@@ -153,6 +137,37 @@ fn dir_size(path: &Path) -> u64 {
     total
 }
 
+fn find_vs_dirs(root: &Path, current: &Path, items: &mut Vec<GarbageItem>) {
+    if let Ok(entries) = std::fs::read_dir(current) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if path.file_name() == Some(std::ffi::OsStr::new(".vs"))
+                    && VsScanner::verify_vs_dir(&path)
+                {
+                    let size = dir_size(&path);
+                    let name = if path.parent() == Some(root) {
+                        ".vs".into()
+                    } else {
+                        format!(".vs ({})", path.strip_prefix(root).unwrap_or(&path).display())
+                    };
+                    items.push(GarbageItem {
+                        name,
+                        path,
+                        size,
+                        is_dir: true,
+                    });
+                } else {
+                    let name = path.file_name().unwrap_or_default();
+                    if name != "bin" && name != "obj" {
+                        find_vs_dirs(root, &path, items);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn find_obj_dirs(root: &Path, current: &Path, items: &mut Vec<GarbageItem>) {
     if current.is_dir() {
         if current.file_name().map_or(false, |n| n == "obj")
@@ -173,7 +188,7 @@ fn find_obj_dirs(root: &Path, current: &Path, items: &mut Vec<GarbageItem>) {
                 let path = entry.path();
                 if path.is_dir() {
                     let name = path.file_name().unwrap_or_default();
-                    if name != ".vs" && name != "bin" {
+                    if name != "bin" && name != "obj" {
                         find_obj_dirs(root, &path, items);
                     }
                 }
