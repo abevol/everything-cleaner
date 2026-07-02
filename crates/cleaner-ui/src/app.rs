@@ -1,14 +1,16 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::{mpsc, Arc};
 use eframe::egui::{self, CollapsingHeader, Id};
 use cleaner_core::{Cleaner, DeleteMethod, GarbageItem, ScanResult, delete_items};
 
 pub struct CleanerApp {
-    scanners: Vec<Box<dyn Cleaner>>,
+    scanners: Vec<Arc<dyn Cleaner>>,
     selected_scanner: usize,
     results: Vec<ScanResult>,
     has_scanned: bool,
     is_scanning: bool,
+    scan_rx: Option<mpsc::Receiver<Vec<ScanResult>>>,
     selected: HashSet<(usize, Option<usize>)>,
     delete_method: DeleteMethod,
     show_delete_confirm: bool,
@@ -18,11 +20,12 @@ pub struct CleanerApp {
 impl Default for CleanerApp {
     fn default() -> Self {
         Self {
-            scanners: vec![Box::new(scanner::VsScanner)],
+            scanners: vec![Arc::new(scanner::VsScanner)],
             selected_scanner: 0,
             results: Vec::new(),
             has_scanned: false,
             is_scanning: false,
+            scan_rx: None,
             selected: HashSet::new(),
             delete_method: DeleteMethod::RecycleBin,
             show_delete_confirm: false,
@@ -35,11 +38,15 @@ impl CleanerApp {
     fn scan_current(&mut self) {
         self.results.clear();
         self.selected.clear();
+        self.selected_scanner = self.selected_scanner.min(self.scanners.len().saturating_sub(1));
+        let scanner = self.scanners[self.selected_scanner].clone();
+        let (tx, rx) = mpsc::channel();
+        self.scan_rx = Some(rx);
         self.is_scanning = true;
-        let s = &self.scanners[self.selected_scanner];
-        self.results = s.scan();
-        self.has_scanned = true;
-        self.is_scanning = false;
+        std::thread::spawn(move || {
+            let results = scanner.scan();
+            tx.send(results).ok();
+        });
     }
 
     fn toggle_project(&mut self, proj_idx: usize, checked: bool) {
@@ -80,7 +87,18 @@ impl CleanerApp {
 
 impl eframe::App for CleanerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Toolbar
+        // Check for scan results from background thread
+        if let Some(rx) = &self.scan_rx {
+            if let Ok(results) = rx.try_recv() {
+                self.results = results;
+                self.has_scanned = true;
+                self.is_scanning = false;
+                self.scan_rx = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 egui::ComboBox::from_label("扫描器")
@@ -117,7 +135,6 @@ impl eframe::App for CleanerApp {
             });
         });
 
-        // Status bar
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             let total: u64 = self.results.iter().flat_map(|r| r.items.iter()).map(|i| i.size).sum();
             let sel: u64 = self.selected.iter()
@@ -140,7 +157,6 @@ impl eframe::App for CleanerApp {
             });
         });
 
-        // Main content
         egui::CentralPanel::default().show(ctx, |ui| {
             if !self.has_scanned {
                 ui.vertical_centered(|ui| {
@@ -155,7 +171,6 @@ impl eframe::App for CleanerApp {
                 return;
             }
 
-            // Header row
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.checkbox(&mut false, "");
@@ -214,7 +229,6 @@ impl eframe::App for CleanerApp {
             }
         });
 
-        // Delete confirmation
         if self.show_delete_confirm {
             let sel_items: Vec<GarbageItem> = self.selected.iter()
                 .filter_map(|(pi, io)| {
@@ -257,7 +271,6 @@ impl eframe::App for CleanerApp {
                 });
         }
 
-        // Delete result window
         if !self.delete_messages.is_empty() {
             egui::Window::new("删除结果")
                 .collapsible(false)
