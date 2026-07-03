@@ -82,7 +82,7 @@ impl EverythingSearch {
 
                 results.push(SearchResult {
                     path: PathBuf::from(OsString::from_wide(&buf)),
-                    size: size.quad_part.max(0) as u64,
+                    size: size.quad_part as u64,
                     is_folder: Everything_IsFolderResult(i) != 0,
                 });
             }

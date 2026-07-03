@@ -7,26 +7,58 @@ pub struct VsScanner;
 impl VsScanner {
     const MAX_RESULTS: u32 = 100_000;
 
-    fn check_vs_parent(path: &Path) -> bool {
+    fn check_vs_folder(path: &Path) -> bool {
+        let parent = match path.parent() {
+            Some(p) => p,
+            None => return false,
+        };
+        if let Ok(entries) = std::fs::read_dir(parent) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name.ends_with(".sln")
+                    || name.ends_with(".slnx")
+                    || name.ends_with(".csproj")
+                    || name.ends_with(".vcxproj")
+                    || name == "cmakelists.txt"
+                {
+                    return true;
+                }
+            }
+        }
+        path.join("VSWorkspaceState.json").is_file()
+    }
+
+    fn is_inside_vs(path: &Path) -> bool {
+        path.ancestors().any(|a| a.file_name().map_or(false, |n| n == ".vs"))
+    }
+
+    fn check_old_ipch_folder(path: &Path) -> bool {
         let parent = match path.parent() {
             Some(p) => p,
             None => return false,
         };
         let Ok(entries) = std::fs::read_dir(parent) else { return false };
         for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_lowercase();
-            if name.ends_with(".sln")
-                || name.ends_with(".slnx")
-                || name.ends_with(".csproj")
-                || name.ends_with(".vcxproj")
-            {
+            if entry.file_name().to_string_lossy().to_lowercase().ends_with(".sln") {
                 return true;
             }
         }
         false
     }
 
-    fn check_obj_parent(path: &Path) -> bool {
+    fn check_vscode_ipch_folder(path: &Path) -> bool {
+        let parent = match path.parent() {
+            Some(p) => p,
+            None => return false,
+        };
+        let name = match parent.file_name() {
+            Some(n) => n.to_string_lossy().to_lowercase(),
+            None => return false,
+        };
+        name == ".vscode" || name == "vscode-cpptools"
+    }
+
+    fn check_obj_folder(path: &Path) -> bool {
         let parent = match path.parent() {
             Some(p) => p,
             None => return false,
@@ -41,6 +73,10 @@ impl VsScanner {
         false
     }
 
+    fn get_size(path: &Path, search_size: u64) -> u64 {
+        if search_size == u64::MAX { dir_size(path) } else { search_size }
+    }
+
     fn find_candidates() -> Vec<GarbageItem> {
         let mut items = Vec::new();
 
@@ -48,12 +84,28 @@ impl VsScanner {
         for r in &vs_results {
             if r.is_folder
                 && r.path.file_name().map_or(false, |n| n == ".vs")
-                && Self::check_vs_parent(&r.path)
+                && Self::check_vs_folder(&r.path)
             {
                 items.push(GarbageItem {
                     name: ".vs".into(),
                     path: r.path.clone(),
-                    size: dir_size(&r.path),
+                    size: Self::get_size(&r.path, r.size),
+                    is_dir: true,
+                });
+            }
+        }
+
+        let ipch_results = EverythingSearch::search("folder:ipch", Self::MAX_RESULTS).unwrap_or_default();
+        for r in &ipch_results {
+            if r.is_folder
+                && r.path.file_name().map_or(false, |n| n == "ipch")
+                && !Self::is_inside_vs(&r.path)
+                && (Self::check_old_ipch_folder(&r.path) || Self::check_vscode_ipch_folder(&r.path))
+            {
+                items.push(GarbageItem {
+                    name: "ipch".into(),
+                    path: r.path.clone(),
+                    size: Self::get_size(&r.path, r.size),
                     is_dir: true,
                 });
             }
@@ -63,12 +115,12 @@ impl VsScanner {
         for r in &obj_results {
             if r.is_folder
                 && r.path.file_name().map_or(false, |n| n == "obj")
-                && Self::check_obj_parent(&r.path)
+                && Self::check_obj_folder(&r.path)
             {
                 items.push(GarbageItem {
                     name: "obj".into(),
                     path: r.path.clone(),
-                    size: dir_size(&r.path),
+                    size: Self::get_size(&r.path, r.size),
                     is_dir: true,
                 });
             }
@@ -79,62 +131,29 @@ impl VsScanner {
 }
 
 impl Cleaner for VsScanner {
-    fn name(&self) -> &'static str {
-        "Visual Studio 缓存"
-    }
-    fn description(&self) -> &'static str {
-        "清理 .vs 目录和 obj 中间文件（C++/C# 项目）"
-    }
-    fn scan(&self) -> Vec<ScanResult> {
-        self._scan(None)
-    }
-    fn scan_with_progress(&self, tx: mpsc::Sender<String>) -> Vec<ScanResult> {
-        self._scan(Some(tx))
-    }
+    fn name(&self) -> &'static str { "Visual Studio 缓存" }
+    fn description(&self) -> &'static str { "清理 .vs、ipch 和 obj 中间文件（C++/C#/CMake 项目）" }
+    fn scan(&self) -> Vec<ScanResult> { self._scan(None) }
+    fn scan_with_progress(&self, tx: mpsc::Sender<String>) -> Vec<ScanResult> { self._scan(Some(tx)) }
 }
 
 impl VsScanner {
     fn _scan(&self, progress: Option<mpsc::Sender<String>>) -> Vec<ScanResult> {
         if let Some(ref tx) = progress {
-            let _ = tx.send("搜索 .vs 目录...".into());
+            let _ = tx.send("搜索 .vs、ipch 和 obj 目录...".into());
         }
-        let mut items = Self::find_candidates();
-
+        let items = Self::find_candidates();
+        if items.is_empty() {
+            return Vec::new();
+        }
         if let Some(ref tx) = progress {
-            let _ = tx.send("按目录分组...".into());
+            let _ = tx.send(format!("找到 {} 个垃圾项，计算大小...", items.len()));
         }
-
-        // Group by parent directory
-        let mut groups: std::collections::BTreeMap<std::path::PathBuf, Vec<GarbageItem>> =
-            std::collections::BTreeMap::new();
-        for item in items.drain(..) {
-            let parent = item
-                .path
-                .parent()
-                .map(|p| p.to_path_buf())
-                .unwrap_or_else(|| item.path.clone());
-            groups.entry(parent).or_default().push(item);
-        }
-
-        let total = groups.len();
-        let mut results = Vec::new();
-        for (i, (dir, mut dir_items)) in groups.into_iter().enumerate() {
-            if let Some(ref tx) = progress {
-                let name = dir.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
-                let _ = tx.send(format!("[{}/{}] {}", i + 1, total, name));
-            }
-            dir_items.sort_by(|a, b| a.name.cmp(&b.name));
-            let project_name = dir
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_else(|| dir.to_string_lossy().to_string());
-            results.push(ScanResult {
-                project_name,
-                project_root: dir,
-                items: dir_items,
-            });
-        }
-        results
+        vec![ScanResult {
+            project_name: "Visual Studio 缓存".into(),
+            project_root: Default::default(),
+            items,
+        }]
     }
 }
 

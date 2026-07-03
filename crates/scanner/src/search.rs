@@ -123,7 +123,7 @@ impl Cleaner for SearchScanner {
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default(),
                 path: r.path,
-                size: r.size,
+                size: if r.size == u64::MAX { 0 } else { r.size },
                 is_dir: r.is_folder,
             })
             .collect();
