@@ -133,8 +133,17 @@ impl eframe::App for CleanerApp {
                 let deleted: HashSet<PathBuf> = self.delete_results.iter()
                     .filter_map(|(p, r)| r.as_ref().ok().map(|_| p.clone()))
                     .collect();
+                let selected_paths: HashSet<PathBuf> = self.selected.iter()
+                    .filter_map(|&i| self.items.get(i))
+                    .filter(|i| !deleted.contains(&i.path))
+                    .map(|i| i.path.clone())
+                    .collect();
                 self.items.retain(|i| !deleted.contains(&i.path));
-                self.selected.retain(|&i| i < self.items.len());
+                self.selected = self.items.iter()
+                    .enumerate()
+                    .filter(|(_, i)| selected_paths.contains(&i.path))
+                    .map(|(idx, _)| idx)
+                    .collect();
             } else {
                 ctx.request_repaint();
             }
