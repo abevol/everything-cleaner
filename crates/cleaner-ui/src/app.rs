@@ -54,13 +54,6 @@ impl CleanerApp {
         });
     }
 
-    fn toggle_select_all(&mut self) {
-        if self.selected.len() == self.items.len() {
-            self.selected.clear();
-        } else {
-            self.selected = (0..self.items.len()).collect();
-        }
-    }
 }
 
 impl eframe::App for CleanerApp {
@@ -79,37 +72,49 @@ impl eframe::App for CleanerApp {
 
         // Toolbar
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                egui::ComboBox::from_label("扫描器")
-                    .selected_text(self.scanners[self.selected_scanner].name())
-                    .show_ui(ui, |ui| {
-                        for (i, s) in self.scanners.iter().enumerate() {
-                            ui.selectable_value(&mut self.selected_scanner, i, s.name());
+            ui.add_enabled_ui(!self.is_scanning, |ui| {
+                ui.horizontal(|ui| {
+                    // Left: buttons (span both rows via increased height)
+                    ui.vertical(|ui| {
+                        let btn_h = egui::vec2(80.0, 22.0);
+                        if ui.add(egui::Button::new("开始扫描").min_size(btn_h)).clicked() {
+                            self.scan_current();
                         }
                     });
-                ui.separator();
-                if ui.add_enabled(!self.is_scanning, egui::Button::new("开始扫描")).clicked() {
-                    self.scan_current();
-                }
-                if self.is_scanning { ui.spinner(); }
-                ui.separator();
-                let has_sel = !self.selected.is_empty();
-                if ui.add_enabled(has_sel, egui::Button::new("清除选中")).clicked() {
-                    self.show_delete_confirm = true;
-                }
-                if ui.button("全选/取消").clicked() {
-                    self.toggle_select_all();
-                }
-                ui.separator();
-                egui::ComboBox::from_label("删除方式")
-                    .selected_text(match self.delete_method {
-                        DeleteMethod::RecycleBin => "回收站",
-                        DeleteMethod::Permanent => "永久删除",
-                    })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.delete_method, DeleteMethod::RecycleBin, "回收站");
-                        ui.selectable_value(&mut self.delete_method, DeleteMethod::Permanent, "永久删除");
+                    if self.is_scanning { ui.spinner(); }
+                    ui.separator();
+                    // Middle: scanner
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("扫描器").size(11.0));
+                        egui::ComboBox::from_label("")
+                            .selected_text(self.scanners[self.selected_scanner].name())
+                            .show_ui(ui, |ui| {
+                                for (i, s) in self.scanners.iter().enumerate() {
+                                    ui.selectable_value(&mut self.selected_scanner, i, s.name());
+                                }
+                            });
                     });
+                    ui.separator();
+                    // Right: delete method + delete button
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new("删除方式").size(11.0));
+                        ui.horizontal(|ui| {
+                            egui::ComboBox::from_label("")
+                                .selected_text(match self.delete_method {
+                                    DeleteMethod::RecycleBin => "回收站",
+                                    DeleteMethod::Permanent => "永久删除",
+                                })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.delete_method, DeleteMethod::RecycleBin, "回收站");
+                                    ui.selectable_value(&mut self.delete_method, DeleteMethod::Permanent, "永久删除");
+                                });
+                            let has_sel = !self.selected.is_empty();
+                            if ui.add_enabled(has_sel, egui::Button::new("删除文件")).clicked() {
+                                self.show_delete_confirm = true;
+                            }
+                        });
+                    });
+                });
             });
         });
 
@@ -154,7 +159,13 @@ impl eframe::App for CleanerApp {
                 .column(Column::auto().at_least(60.0))
                 .column(Column::remainder())
                 .header(20.0, |mut header| {
-                    header.col(|ui| { ui.strong(""); });
+                    header.col(|ui| {
+                        let mut all = self.selected.len() == self.items.len();
+                        if ui.checkbox(&mut all, "").clicked() {
+                            if all { self.selected = (0..self.items.len()).collect(); }
+                            else { self.selected.clear(); }
+                        }
+                    });
                     header.col(|ui| { ui.strong("大小"); });
                     header.col(|ui| { ui.strong("路径"); });
                 })
