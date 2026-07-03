@@ -14,8 +14,18 @@ pub struct CleanerApp {
     scan_rx: Option<mpsc::Receiver<Vec<GarbageItem>>>,
     selected: HashSet<usize>,
     delete_method: DeleteMethod,
-    show_delete_confirm: bool,
-    delete_messages: Vec<String>,
+    
+    // 扫描计时
+    scan_start_time: Option<std::time::Instant>,
+    scan_duration: Option<std::time::Duration>,
+
+    // 删除状态与计时
+    is_deleting: bool,
+    has_deleted: bool,
+    delete_rx: Option<mpsc::Receiver<Vec<(PathBuf, Result<(), String>)>>>,
+    delete_start_time: Option<std::time::Instant>,
+    delete_duration: Option<std::time::Duration>,
+    delete_results: Vec<(PathBuf, Result<(), String>)>,
 }
 
 impl Default for CleanerApp {
@@ -29,8 +39,16 @@ impl Default for CleanerApp {
             scan_rx: None,
             selected: HashSet::new(),
             delete_method: DeleteMethod::RecycleBin,
-            show_delete_confirm: false,
-            delete_messages: Vec::new(),
+            
+            scan_start_time: None,
+            scan_duration: None,
+
+            is_deleting: false,
+            has_deleted: false,
+            delete_rx: None,
+            delete_start_time: None,
+            delete_duration: None,
+            delete_results: Vec::new(),
         }
     }
 }
@@ -40,11 +58,16 @@ impl CleanerApp {
         self.items.clear();
         self.selected.clear();
         self.has_scanned = false;
+        self.scan_duration = None;
+        self.has_deleted = false;
+        self.delete_duration = None;
+        self.delete_results.clear();
         self.selected_scanner = self.selected_scanner.min(self.scanners.len().saturating_sub(1));
         let scanner = self.scanners[self.selected_scanner].clone();
         let (tx, rx) = mpsc::channel();
         self.scan_rx = Some(rx);
         self.is_scanning = true;
+        self.scan_start_time = Some(std::time::Instant::now());
         std::thread::spawn(move || {
             let results = scanner.scan();
             let flat: Vec<GarbageItem> = results.into_iter()
@@ -54,6 +77,28 @@ impl CleanerApp {
         });
     }
 
+    fn delete_current(&mut self) {
+        let sel_items: Vec<GarbageItem> = self.selected.iter()
+            .filter_map(|&i| self.items.get(i).cloned())
+            .collect();
+        if sel_items.is_empty() {
+            return;
+        }
+        self.is_deleting = true;
+        self.has_deleted = false;
+        self.delete_duration = None;
+        self.delete_results.clear();
+        self.delete_start_time = Some(std::time::Instant::now());
+        let method = self.delete_method;
+        
+        let (tx, rx) = mpsc::channel();
+        self.delete_rx = Some(rx);
+        
+        std::thread::spawn(move || {
+            let results = delete_items(&sel_items, method);
+            tx.send(results).ok();
+        });
+    }
 }
 
 impl eframe::App for CleanerApp {
@@ -65,6 +110,31 @@ impl eframe::App for CleanerApp {
                 self.has_scanned = true;
                 self.is_scanning = false;
                 self.scan_rx = None;
+                if let Some(start) = self.scan_start_time {
+                    self.scan_duration = Some(start.elapsed());
+                    self.scan_start_time = None;
+                }
+            } else {
+                ctx.request_repaint();
+            }
+        }
+
+        if let Some(rx) = &self.delete_rx {
+            if let Ok(results) = rx.try_recv() {
+                self.delete_results = results;
+                self.has_deleted = true;
+                self.is_deleting = false;
+                self.delete_rx = None;
+                if let Some(start) = self.delete_start_time {
+                    self.delete_duration = Some(start.elapsed());
+                    self.delete_start_time = None;
+                }
+
+                let deleted: HashSet<PathBuf> = self.delete_results.iter()
+                    .filter_map(|(p, r)| r.as_ref().ok().map(|_| p.clone()))
+                    .collect();
+                self.items.retain(|i| !deleted.contains(&i.path));
+                self.selected.retain(|&i| i < self.items.len());
             } else {
                 ctx.request_repaint();
             }
@@ -72,21 +142,12 @@ impl eframe::App for CleanerApp {
 
         // Toolbar
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.add_enabled_ui(!self.is_scanning, |ui| {
+            ui.add_enabled_ui(!self.is_scanning && !self.is_deleting, |ui| {
                 ui.horizontal(|ui| {
-                    // Left: buttons (span both rows via increased height)
-                    ui.vertical(|ui| {
-                        let btn_h = egui::vec2(80.0, 22.0);
-                        if ui.add(egui::Button::new("开始扫描").min_size(btn_h)).clicked() {
-                            self.scan_current();
-                        }
-                    });
-                    if self.is_scanning { ui.spinner(); }
-                    ui.separator();
-                    // Middle: scanner
+                    // Left: Scanner config
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new("扫描器").size(11.0));
-                        egui::ComboBox::from_label("")
+                        egui::ComboBox::from_id_salt("scanner_select")
                             .selected_text(self.scanners[self.selected_scanner].name())
                             .show_ui(ui, |ui| {
                                 for (i, s) in self.scanners.iter().enumerate() {
@@ -94,26 +155,37 @@ impl eframe::App for CleanerApp {
                                 }
                             });
                     });
+
+                    // Right of scanner: Start scan button (double height to match label + combo box)
+                    let btn_size = egui::vec2(80.0, 38.0);
+                    if ui.add(egui::Button::new("开始扫描").min_size(btn_size)).clicked() {
+                        self.scan_current();
+                    }
+                    if self.is_scanning {
+                        ui.spinner();
+                    }
+
                     ui.separator();
-                    // Right: delete method + delete button
+
+                    // Delete config
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new("删除方式").size(11.0));
-                        ui.horizontal(|ui| {
-                            egui::ComboBox::from_label("")
-                                .selected_text(match self.delete_method {
-                                    DeleteMethod::RecycleBin => "回收站",
-                                    DeleteMethod::Permanent => "永久删除",
-                                })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.delete_method, DeleteMethod::RecycleBin, "回收站");
-                                    ui.selectable_value(&mut self.delete_method, DeleteMethod::Permanent, "永久删除");
-                                });
-                            let has_sel = !self.selected.is_empty();
-                            if ui.add_enabled(has_sel, egui::Button::new("删除文件")).clicked() {
-                                self.show_delete_confirm = true;
-                            }
-                        });
+                        egui::ComboBox::from_id_salt("delete_method_select")
+                            .selected_text(match self.delete_method {
+                                DeleteMethod::RecycleBin => "回收站",
+                                DeleteMethod::Permanent => "永久删除",
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.delete_method, DeleteMethod::RecycleBin, "回收站");
+                                ui.selectable_value(&mut self.delete_method, DeleteMethod::Permanent, "永久删除");
+                            });
                     });
+
+                    // Delete file button (double height to match label + combo box)
+                    let has_sel = !self.selected.is_empty();
+                    if ui.add_enabled(has_sel, egui::Button::new("删除文件").min_size(btn_size)).clicked() {
+                        self.delete_current();
+                    }
                 });
             });
         });
@@ -128,27 +200,122 @@ impl eframe::App for CleanerApp {
                 ui.label(format!("已选择: {}", fmt(sel)));
                 ui.separator();
                 ui.label(format!("垃圾项: {}", self.items.len()));
-                if self.is_scanning { ui.label("扫描中..."); }
-                else if !self.has_scanned { ui.label("就绪"); }
+                ui.separator();
+                
+                if self.is_scanning {
+                    ui.label("正在扫描...");
+                } else if self.is_deleting {
+                    ui.label("正在删除...");
+                } else if self.has_deleted {
+                    ui.label("删除完成");
+                } else if self.has_scanned {
+                    ui.label("扫描完成");
+                } else {
+                    ui.label("就绪");
+                }
+
+                if let Some(dur) = self.scan_duration {
+                    ui.separator();
+                    ui.label(format!("扫描用时: {:.2}秒", dur.as_secs_f64()));
+                }
+                if let Some(dur) = self.delete_duration {
+                    ui.separator();
+                    ui.label(format!("删除用时: {:.2}秒", dur.as_secs_f64()));
+                }
             });
         });
 
         // Main content
         egui::CentralPanel::default().show(ctx, |ui| {
-            if !self.has_scanned {
+            if self.is_scanning {
                 ui.vertical_centered(|ui| {
                     ui.add_space(120.0);
-                    if self.is_scanning {
-                        ui.heading("正在扫描...");
-                    } else {
-                        ui.heading("Everything Cleaner");
-                        ui.label("选择扫描器 → 点击「开始扫描」");
+                    ui.heading("正在扫描...");
+                    if let Some(start) = self.scan_start_time {
+                        ui.label(format!("已用时: {:.1}秒", start.elapsed().as_secs_f64()));
                     }
                 });
                 return;
             }
+
+            if self.is_deleting {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(120.0);
+                    ui.heading("正在删除文件...");
+                    if let Some(start) = self.delete_start_time {
+                        ui.label(format!("已用时: {:.1}秒", start.elapsed().as_secs_f64()));
+                    }
+                });
+                return;
+            }
+
+            if self.has_deleted {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.heading("删除结果");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("返回文件列表").clicked() {
+                                self.has_deleted = false;
+                            }
+                        });
+                    });
+                    ui.add_space(10.0);
+
+                    let success_count = self.delete_results.iter().filter(|(_, r)| r.is_ok()).count();
+                    let fail_count = self.delete_results.len() - success_count;
+                    ui.label(format!("成功删除 {} 个文件，失败 {} 个文件", success_count, fail_count));
+                    ui.add_space(10.0);
+
+                    TableBuilder::new(ui)
+                        .striped(true)
+                        .resizable(false)
+                        .column(Column::auto().at_least(60.0))
+                        .column(Column::remainder())
+                        .header(20.0, |mut header| {
+                            header.col(|ui| { ui.strong("状态"); });
+                            header.col(|ui| { ui.strong("路径"); });
+                        })
+                        .body(|body| {
+                            body.rows(22.0, self.delete_results.len(), |mut row| {
+                                let ri = row.index();
+                                let (path, res) = &self.delete_results[ri];
+                                row.col(|ui| {
+                                    match res {
+                                        Ok(_) => {
+                                            ui.colored_label(egui::Color32::from_rgb(46, 125, 50), "成功");
+                                        }
+                                        Err(_) => {
+                                            ui.colored_label(egui::Color32::from_rgb(198, 40, 40), "失败");
+                                        }
+                                    }
+                                });
+                                row.col(|ui| {
+                                    if let Err(e) = res {
+                                        ui.label(format!("{} (错误: {})", path.display(), e));
+                                    } else {
+                                        ui.label(path.display().to_string());
+                                    }
+                                });
+                            });
+                        });
+                });
+                return;
+            }
+
+            if !self.has_scanned {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(120.0);
+                    ui.heading("Everything Cleaner");
+                    ui.label("选择扫描器 → 点击「开始扫描」");
+                });
+                return;
+            }
+
             if self.items.is_empty() {
-                ui.heading("未发现垃圾文件");
+                ui.vertical_centered(|ui| {
+                    ui.add_space(120.0);
+                    ui.heading("未发现垃圾文件");
+                });
                 return;
             }
 
@@ -189,58 +356,7 @@ impl eframe::App for CleanerApp {
                         });
                     });
                 });
-
         });
-
-        // Delete confirmation
-        if self.show_delete_confirm {
-            let sel_items: Vec<GarbageItem> = self.selected.iter()
-                .filter_map(|&i| self.items.get(i).cloned())
-                .collect();
-            let del_size: u64 = sel_items.iter().map(|i| i.size).sum();
-            egui::Window::new("确认删除")
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    ui.label(format!("将删除 {} 项（{}）", sel_items.len(), fmt(del_size)));
-                    ui.label(match self.delete_method {
-                        DeleteMethod::RecycleBin => "方式：回收站（可恢复）",
-                        DeleteMethod::Permanent => "方式：永久删除（不可恢复）",
-                    });
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("确认").clicked() {
-                            let results = delete_items(&sel_items, self.delete_method);
-                            self.delete_messages = results.iter().map(|(p, r)| match r {
-                                Ok(_) => format!("✓ {}", p.display()),
-                                Err(e) => format!("✗ {}: {}", p.display(), e),
-                            }).collect();
-                            self.show_delete_confirm = false;
-                            let deleted: HashSet<PathBuf> = results.iter()
-                                .filter_map(|(p, r)| r.as_ref().ok().map(|_| p.clone()))
-                                .collect();
-                            self.items.retain(|i| !deleted.contains(&i.path));
-                            self.selected.retain(|&i| i < self.items.len());
-                        }
-                        if ui.button("取消").clicked() {
-                            self.show_delete_confirm = false;
-                        }
-                    });
-                });
-        }
-
-        // Delete result window
-        if !self.delete_messages.is_empty() {
-            egui::Window::new("删除结果")
-                .collapsible(false)
-                .resizable(false)
-                .show(ctx, |ui| {
-                    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-                        for m in &self.delete_messages { ui.label(m); }
-                    });
-                    if ui.button("关闭").clicked() { self.delete_messages.clear(); }
-                });
-        }
     }
 }
 
