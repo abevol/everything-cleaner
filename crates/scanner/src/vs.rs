@@ -46,7 +46,10 @@ impl VsScanner {
 
         let vs_results = EverythingSearch::search("folder:.vs", Self::MAX_RESULTS).unwrap_or_default();
         for r in &vs_results {
-            if r.is_folder && Self::check_vs_parent(&r.path) {
+            if r.is_folder
+                && r.path.file_name().map_or(false, |n| n == ".vs")
+                && Self::check_vs_parent(&r.path)
+            {
                 items.push(GarbageItem {
                     name: ".vs".into(),
                     path: r.path.clone(),
@@ -58,7 +61,10 @@ impl VsScanner {
 
         let obj_results = EverythingSearch::search("folder:obj", Self::MAX_RESULTS).unwrap_or_default();
         for r in &obj_results {
-            if r.is_folder && Self::check_obj_parent(&r.path) {
+            if r.is_folder
+                && r.path.file_name().map_or(false, |n| n == "obj")
+                && Self::check_obj_parent(&r.path)
+            {
                 items.push(GarbageItem {
                     name: "obj".into(),
                     path: r.path.clone(),
