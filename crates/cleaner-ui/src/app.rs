@@ -1,9 +1,10 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use eframe::egui;
 use egui_extras::{TableBuilder, Column};
 use cleaner_core::{Cleaner, DeleteMethod, GarbageItem, delete_items};
+use scanner::{SearchConfig, SearchScope, SearchScanner};
 
 pub struct CleanerApp {
     scanners: Vec<Arc<dyn Cleaner>>,
@@ -26,12 +27,21 @@ pub struct CleanerApp {
     delete_start_time: Option<std::time::Instant>,
     delete_duration: Option<std::time::Duration>,
     delete_results: Vec<(PathBuf, Result<(), String>)>,
+
+    // 搜索扫描器状态
+    search_query: String,
+    search_match_path: bool,
+    search_use_regex: bool,
+    search_exact_match: bool,
+    search_scope: SearchScope,
+    search_config: Arc<Mutex<SearchConfig>>,
 }
 
 impl Default for CleanerApp {
     fn default() -> Self {
+        let (search_scanner, search_config) = SearchScanner::new_shared();
         Self {
-            scanners: vec![Arc::new(scanner::VsScanner)],
+            scanners: vec![Arc::new(scanner::VsScanner), Arc::new(search_scanner)],
             selected_scanner: 0,
             items: Vec::new(),
             has_scanned: false,
@@ -39,7 +49,7 @@ impl Default for CleanerApp {
             scan_rx: None,
             selected: HashSet::new(),
             delete_method: DeleteMethod::RecycleBin,
-            
+
             scan_start_time: None,
             scan_duration: None,
 
@@ -49,6 +59,13 @@ impl Default for CleanerApp {
             delete_start_time: None,
             delete_duration: None,
             delete_results: Vec::new(),
+
+            search_query: String::new(),
+            search_match_path: false,
+            search_use_regex: false,
+            search_exact_match: true,
+            search_scope: SearchScope::All,
+            search_config,
         }
     }
 }
@@ -63,6 +80,16 @@ impl CleanerApp {
         self.delete_duration = None;
         self.delete_results.clear();
         self.selected_scanner = self.selected_scanner.min(self.scanners.len().saturating_sub(1));
+
+        if self.selected_scanner == 1 {
+            let mut cfg = self.search_config.lock().unwrap();
+            cfg.query = self.search_query.clone();
+            cfg.match_path = self.search_match_path;
+            cfg.use_regex = self.search_use_regex;
+            cfg.exact_match = self.search_exact_match;
+            cfg.scope = self.search_scope.clone();
+        }
+
         let scanner = self.scanners[self.selected_scanner].clone();
         let (tx, rx) = mpsc::channel();
         self.scan_rx = Some(rx);
@@ -165,6 +192,30 @@ impl eframe::App for CleanerApp {
                             });
                     });
 
+                    // Search scanner controls
+                    if self.selected_scanner == 1 {
+                        ui.add(egui::TextEdit::singleline(&mut self.search_query)
+                            .desired_width(140.0)
+                            .hint_text("输入搜索内容..."));
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut self.search_use_regex, "正则匹配");
+                                ui.checkbox(&mut self.search_match_path, "匹配路径");
+                            });
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut self.search_exact_match, "精准匹配");
+                                egui::ComboBox::from_id_salt("search_scope")
+                                    .selected_text(self.search_scope.as_str())
+                                    .width(70.0)
+                                    .show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut self.search_scope, SearchScope::All, "全部");
+                                        ui.selectable_value(&mut self.search_scope, SearchScope::Files, "文件");
+                                        ui.selectable_value(&mut self.search_scope, SearchScope::Folders, "文件夹");
+                                    });
+                            });
+                        });
+                    }
+
                     // Right of scanner: Start scan button (double height to match label + combo box)
                     let btn_size = egui::vec2(80.0, 38.0);
                     if ui.add(egui::Button::new("开始扫描").min_size(btn_size)).clicked() {
@@ -201,8 +252,8 @@ impl eframe::App for CleanerApp {
 
         // Status bar
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            let total: u64 = self.items.iter().map(|i| i.size).sum();
-            let sel: u64 = self.selected.iter().filter_map(|&i| self.items.get(i)).map(|i| i.size).sum();
+            let total: u64 = self.items.iter().map(|i| i.size).fold(0u64, |a, b| a.saturating_add(b));
+            let sel: u64 = self.selected.iter().filter_map(|&i| self.items.get(i)).map(|i| i.size).fold(0u64, |a, b| a.saturating_add(b));
             ui.horizontal(|ui| {
                 ui.label(format!("总大小: {}", fmt(total)));
                 ui.separator();

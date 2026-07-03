@@ -46,13 +46,22 @@ pub struct EverythingSearch;
 
 impl EverythingSearch {
     pub fn search(query: &str, max_results: DWORD) -> Result<Vec<SearchResult>, String> {
+        Self::search_with_flags(query, max_results, false, false)
+    }
+
+    pub fn search_with_flags(
+        query: &str,
+        max_results: DWORD,
+        match_path: bool,
+        use_regex: bool,
+    ) -> Result<Vec<SearchResult>, String> {
         let wide: Vec<u16> = query.encode_utf16().chain(std::iter::once(0)).collect();
 
         unsafe {
             Everything_Reset();
             Everything_SetRequestFlags(REQUEST_FILE_NAME | REQUEST_PATH | REQUEST_SIZE);
-            Everything_SetMatchPath(0);
-            Everything_SetRegex(0);
+            Everything_SetMatchPath(match_path as BOOL);
+            Everything_SetRegex(use_regex as BOOL);
             Everything_SetSearchW(wide.as_ptr());
             Everything_SetMax(max_results);
 
@@ -73,7 +82,7 @@ impl EverythingSearch {
 
                 results.push(SearchResult {
                     path: PathBuf::from(OsString::from_wide(&buf)),
-                    size: size.quad_part as u64,
+                    size: size.quad_part.max(0) as u64,
                     is_folder: Everything_IsFolderResult(i) != 0,
                 });
             }
